@@ -1,0 +1,76 @@
+# AETERNA vuln scan — composite action (AGENTS.md §11.6: fixable HIGH/CRITICAL must be fixed).
+# One place that holds the gate settings, so no repo can quietly weaken them:
+#   severity HIGH,CRITICAL · ignore-unfixed · exit-code 1 · scanners vuln
+# The only accepted escape is a path-scoped, expiry-dated, reasoned entry in the caller's .trivyignore.yaml
+# that Pik approved (§11.6) — pass it with `trivyignores`.
+#
+# Lockfiles (every PR):
+#   - uses: aeterna/.github/actions/vuln-scan@<sha>
+#     with: { scan-type: fs, target: . }
+# Image (before push/deploy; the image must exist locally or in a registry the runner can read):
+#   - uses: aeterna/.github/actions/vuln-scan@<sha>
+#     with: { scan-type: image, target: my-image:ci }
+#
+# tools/org-audit --vuln (org-standards) recognises this action as a Trivy gate with these settings.
+name: AETERNA vuln scan (fixable HIGH/CRITICAL)
+description: Trivy fs or image scan that fails on any fixable HIGH or CRITICAL vulnerability (AGENTS.md §11.6)
+
+inputs:
+  scan-type:
+    description: "fs (lockfiles in a directory) or image (a container image reference)"
+    required: true
+  target:
+    description: "directory for fs (default .), image reference for image"
+    required: false
+    default: "."
+  trivyignores:
+    description: "optional path to a .trivyignore.yaml with path-scoped, expiry-dated entries Pik approved"
+    required: false
+    default: ""
+  skip-dirs:
+    description: "optional comma-separated directories to skip (fs only), e.g. fixtures that are never shipped"
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Check inputs
+      shell: bash
+      env:
+        SCAN_TYPE: ${{ inputs.scan-type }}
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        case "$SCAN_TYPE" in
+          fs|image) ;;
+          *) echo "::error::vuln-scan: scan-type must be fs or image (got '$SCAN_TYPE')"; exit 1 ;;
+        esac
+        if [ -z "$TARGET" ]; then echo "::error::vuln-scan: target is empty"; exit 1; fi
+
+    - name: Trivy ${{ inputs.scan-type }} · fixable HIGH/CRITICAL (AGENTS §11.6)
+      if: inputs.scan-type == 'fs'
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        scan-type: fs
+        scan-ref: ${{ inputs.target }}
+        scanners: vuln
+        severity: HIGH,CRITICAL
+        ignore-unfixed: true
+        exit-code: "1"
+        format: table
+        trivyignores: ${{ inputs.trivyignores }}
+        skip-dirs: ${{ inputs.skip-dirs }}
+
+    - name: Trivy ${{ inputs.scan-type }} · fixable HIGH/CRITICAL (AGENTS §11.6)
+      if: inputs.scan-type == 'image'
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        scan-type: image
+        image-ref: ${{ inputs.target }}
+        scanners: vuln
+        severity: HIGH,CRITICAL
+        ignore-unfixed: true
+        exit-code: "1"
+        format: table
+        trivyignores: ${{ inputs.trivyignores }}

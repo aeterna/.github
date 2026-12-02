@@ -1,0 +1,61 @@
+# Self-test of actions/vuln-scan (AGENTS.md §11.6 · §8.2c "the step that enforces the gate cannot pass on failure"):
+# a clean directory must pass, and a lockfile with a known fixable HIGH (lodash 4.17.15) must FAIL the step.
+name: vuln-scan-selftest
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    name: vuln-scan selftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: clean directory passes
+        uses: ./actions/vuln-scan
+        with:
+          scan-type: fs
+          target: actions/vuln-scan/testdata/clean
+
+      - name: vulnerable lockfile fails (expected)
+        id: vulnerable
+        continue-on-error: true
+        uses: ./actions/vuln-scan
+        with:
+          scan-type: fs
+          target: actions/vuln-scan/testdata/vulnerable
+
+      - name: the vulnerable scan must have failed
+        env:
+          OUTCOME: ${{ steps.vulnerable.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "::error::vuln-scan let a fixable HIGH through (outcome=$OUTCOME) — the gate is broken"
+            exit 1
+          fi
+          echo "vulnerable lockfile was refused as expected"
+
+      - name: bad scan-type is refused (expected)
+        id: badtype
+        continue-on-error: true
+        uses: ./actions/vuln-scan
+        with:
+          scan-type: config
+          target: .
+
+      - name: the bad scan-type must have failed
+        env:
+          OUTCOME: ${{ steps.badtype.outcome }}
+        run: |
+          set -euo pipefail
+          [ "$OUTCOME" = "failure" ] || { echo "::error::scan-type 'config' was accepted"; exit 1; }
