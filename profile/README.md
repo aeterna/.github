@@ -13,6 +13,7 @@
 <p align="center">
   <a href="https://discord.gg/eZ8CNrGe2b"><img src="https://img.shields.io/badge/Discord-%E0%B9%80%E0%B8%82%E0%B9%89%E0%B8%B2%E0%B8%81%E0%B8%A5%E0%B8%B8%E0%B9%88%E0%B8%A1-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
   <a href="https://nakara-city.com"><img src="https://img.shields.io/badge/Nakara_City-nakara--city.com-0f766e" alt="Nakara City"></a>
+  <a href="https://aeterna.github.io/works/"><img src="https://img.shields.io/badge/AETERNA_Works-%E0%B8%A3%E0%B8%B1%E0%B8%9A%E0%B8%97%E0%B8%B3%E0%B8%A3%E0%B8%B0%E0%B8%9A%E0%B8%9A_FiveM-1fb58f" alt="AETERNA Works · รับทำระบบ FiveM"></a>
 </p>
 
 ## เกมของเรา · Our games
@@ -61,4 +62,10 @@
 | **[Rongroi](https://github.com/aeterna/aeterna-rongroi)** <br> โปรแกรมเช็คเครื่อง FiveM ฟรี ทำงาน offline แสดงหลักฐานให้ดู ไม่ตัดสินแทนว่า "เครื่องสะอาด" <br> <sub>Free offline FiveM PC check & screenshare tool · Rust + Tauri</sub> | [![release](https://img.shields.io/github/v/release/aeterna/aeterna-rongroi?include_prereleases&label=release)](https://github.com/aeterna/aeterna-rongroi/releases) [![stars](https://img.shields.io/github/stars/aeterna/aeterna-rongroi)](https://github.com/aeterna/aeterna-rongroi) [![license](https://img.shields.io/badge/license-GPL--3.0-blue)](https://github.com/aeterna/aeterna-rongroi/tree/main/LICENSES) <br> [คู่มือ · Docs](https://aeterna.github.io/aeterna-rongroi/) |
 | **[nakara-oss](https://github.com/aeterna/nakara-oss)** <br> resource และเครื่องมือ dev สำหรับ FiveM ที่ใช้จริงใน Nakara City ทุก release ประกาศสิทธิ์ที่ใช้ สแกนความปลอดภัย และลงลายเซ็นรับรอง <br> <sub>Open-source FiveM resources & devkit · MIT</sub> | [![release](https://img.shields.io/github/v/release/aeterna/nakara-oss)](https://github.com/aeterna/nakara-oss/releases) [![license](https://img.shields.io/github/license/aeterna/nakara-oss)](https://github.com/aeterna/nakara-oss/blob/main/LICENSE) |
 
-<p align="center"><sub>ติดตามงานใหม่ หรืออยากร่วมงาน · มาคุยกันใน <a href="https://discord.gg/eZ8CNrGe2b">Discord</a></sub></p>
+## รับงาน · Work with us
+
+**[AETERNA Works](https://aeterna.github.io/works/)** · รับทำระบบให้เซิร์ฟ FiveM โดยทีมที่สร้าง Nakara City<br>
+รู้ราคาก่อนเริ่ม อัปเดตให้ทุกวัน ประกัน 14 วัน · เริ่มจากงานเล็ก 1 ชิ้นก็ได้<br>
+<sub>Custom FiveM systems by the team behind Nakara City: price agreed up front, daily updates, 14-day warranty.</sub>
+
+<p align="center"><sub>ติดตามงานใหม่ หรืออยากร่วมงาน · มาคุยกันใน <a href="https://discord.gg/eZ8CNrGe2b">Discord</a> · จ้างทำระบบ: <a href="https://aeterna.github.io/works/">AETERNA Works</a></sub></p>
