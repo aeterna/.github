@@ -26,6 +26,16 @@ jobs:
           scan-type: fs
           target: actions/vuln-scan/testdata/clean
 
+      - name: trivy comes from this job's temp dir, not the shared ~/.local/bin
+        run: |
+          set -euo pipefail
+          bin="$(command -v trivy)"
+          echo "trivy: $bin"
+          case "$bin" in
+            "$RUNNER_TEMP"/trivy-bin/trivy) ;;
+            *) echo "::error::trivy resolved to $bin — expected $RUNNER_TEMP/trivy-bin/trivy (shared install races on self-hosted runners)"; exit 1 ;;
+          esac
+
       - name: vulnerable lockfile fails (expected)
         id: vulnerable
         continue-on-error: true
