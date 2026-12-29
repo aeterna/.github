@@ -98,9 +98,9 @@ jobs:
         run: |
           pattern='SEC-ADV-[0-9]+|aeterna/security-tickets|security-tickets/(issues|pull)'
           found=0
-          if printf '%s\n%s\n' "$TITLE" "$BODY" | grep -Eqi "$pattern"; then echo "PR title or body"; found=1; fi
-          if git log --format=%B "$BASE..$HEAD" | grep -Eqi "$pattern"; then echo "a commit message"; found=1; fi
-          if git diff "$BASE...$HEAD" | grep -E '^\+' | grep -Eqi "$pattern"; then echo "an added line in the diff"; found=1; fi
+          if printf '%s\n%s\n' "$TITLE" "$BODY" | grep -Ei "$pattern" > /dev/null; then echo "PR title or body"; found=1; fi
+          if git log --format=%B "$BASE..$HEAD" | grep -Ei "$pattern" > /dev/null; then echo "a commit message"; found=1; fi
+          if git diff "$BASE...$HEAD" | grep -E '^\+' | grep -Ei "$pattern" > /dev/null; then echo "an added line in the diff"; found=1; fi
           if [ "$found" -ne 0 ]; then
             echo "::error title=AGENTS §12.4::a public repo must not name a security case — keep the PR ↔ case link only in the security-tickets issue comment"
             exit 1

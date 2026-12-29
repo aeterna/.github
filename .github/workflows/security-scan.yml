@@ -1,0 +1,260 @@
+# AETERNA security scan — reusable workflow. Free tools only: no GitHub Advanced Security, no licence key.
+# One job, so a hosted runner bills one rounded-up minute count and one check name reaches the ruleset.
+#
+#   jobs:
+#     security:
+#       uses: aeterna/.github/.github/workflows/security-scan.yml@<sha>
+#       with:
+#         runner: '["self-hosted","Linux","X64","wsl-pik"]'   # private repos in runner group wsl-pik only
+#
+# What blocks a pull request:
+#   secrets        gitleaks over the commits the PR adds (old commits never turn a new PR red)
+#   vuln           Trivy, fixable HIGH/CRITICAL in shipped dependencies (AGENTS §11.6, shared vuln-scan action)
+#   misconfig      Trivy, HIGH/CRITICAL in Dockerfiles and Terraform
+#   sast           Semgrep community rules, only findings the PR adds
+#   workflow-lint  actionlint + shellcheck + zizmor (medium and above)
+#   image          optional: builds one Dockerfile on the runner and scans it, nothing is pushed
+# What only reports: dev dependencies, and Semgrep outside a pull request (registry rules are not pinned, so a
+# new rule must not turn a branch red when nobody changed it).
+#
+# Every step runs even when an earlier one failed, so one run shows every problem.
+# tests/security_scan_selftest.py proves that each gate fails on a bad input.
+name: security-scan
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: "runs-on labels as a JSON array. Public repos keep the hosted default"
+        type: string
+        default: '["ubuntu-24.04"]'
+      secrets-scan:
+        type: boolean
+        default: true
+      vuln:
+        type: boolean
+        default: true
+      misconfig:
+        type: boolean
+        default: true
+      sast:
+        type: boolean
+        default: true
+      workflow-lint:
+        type: boolean
+        default: true
+      semgrep-configs:
+        description: "space-separated Semgrep registry configs"
+        type: string
+        default: "p/python p/javascript p/typescript p/react"
+      skip-dirs:
+        description: "comma-separated directories Trivy skips, e.g. lab fixtures that never ship"
+        type: string
+        default: ""
+      trivyignores:
+        description: "path to a .trivyignore.yaml with path-scoped, expiry-dated entries Pik approved (AGENTS §11.6)"
+        type: string
+        default: ""
+      image-dockerfile:
+        description: "Dockerfile to build and scan (empty = no image scan)"
+        type: string
+        default: ""
+      image-context:
+        type: string
+        default: "."
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: scan
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: secrets · gitleaks (new commits)
+        if: ${{ !cancelled() && inputs.secrets-scan }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/gitleaks"
+          mkdir -p "$dir"
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64) plat=linux_x64;    want=9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c ;;
+            Darwin-arm64) plat=darwin_arm64; want=b90f13bb8c90ab72083d9b0c842e39dafb82c0e5c3f872f407366b7a58909013 ;;
+            *) echo "::error::gitleaks: no pinned build for $(uname -s)-$(uname -m)"; exit 1 ;;
+          esac
+          curl -fsSL --retry 3 -o "$dir/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_${plat}.tar.gz"
+          if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+          echo "$want  $dir/gitleaks.tar.gz" | "${sum[@]}" -c -
+          tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks
+          case "$EVENT_NAME" in
+            pull_request) range="$(git merge-base "$PR_BASE" "$PR_HEAD")..$PR_HEAD" ;;
+            push)
+              if [[ "$PUSH_BEFORE" =~ ^0*$ ]] || ! git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+                range="-1 $PUSH_SHA"
+              else
+                range="$PUSH_BEFORE..$PUSH_SHA"
+              fi ;;
+            *) range="-1 HEAD" ;;  # every commit was scanned on its PR and push
+          esac
+          echo "gitleaks range: $range"
+          # --redact: a value never reaches the log. Any non-zero exit (leak or tool error) fails the step.
+          "$dir/gitleaks" git --redact=100 --verbose --no-banner --exit-code 2 --log-opts="$range" .
+
+      - name: vuln · fixable HIGH/CRITICAL (AGENTS §11.6)
+        if: ${{ !cancelled() && inputs.vuln }}
+        uses: aeterna/.github/actions/vuln-scan@759900aa1937e2fa104d9584d3cc167faab0f4f8
+        with:
+          scan-type: fs
+          target: .
+          trivyignores: ${{ inputs.trivyignores }}
+          skip-dirs: ${{ inputs.skip-dirs }}
+
+      - name: Install trivy (per-job path)
+        if: ${{ !cancelled() && !inputs.vuln && (inputs.misconfig || inputs.image-dockerfile != '') }}
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with:
+          version: v0.70.0
+          path: ${{ runner.temp }}
+          cache: true
+
+      - name: misconfig · Dockerfile and Terraform (HIGH/CRITICAL)
+        if: ${{ !cancelled() && inputs.misconfig }}
+        env:
+          SKIP_DIRS: ${{ inputs.skip-dirs }}
+          IGNOREFILE: ${{ inputs.trivyignores }}
+        run: |
+          set -euo pipefail
+          args=(fs --quiet --scanners misconfig --severity "HIGH,CRITICAL" --exit-code 1)
+          [ -z "$SKIP_DIRS" ] || args+=(--skip-dirs "$SKIP_DIRS")
+          [ -z "$IGNOREFILE" ] || args+=(--ignorefile "$IGNOREFILE")
+          trivy "${args[@]}" .
+
+      - name: report · fixable HIGH/CRITICAL in dev dependencies (does not block)
+        if: ${{ !cancelled() && inputs.vuln }}
+        env:
+          SKIP_DIRS: ${{ inputs.skip-dirs }}
+        run: |
+          set -euo pipefail
+          args=(fs --quiet --scanners vuln --include-dev-deps --severity "HIGH,CRITICAL" --ignore-unfixed --format json)
+          [ -z "$SKIP_DIRS" ] || args+=(--skip-dirs "$SKIP_DIRS")
+          trivy "${args[@]}" -o "$RUNNER_TEMP/dev-deps.json" .
+          python3 - "$RUNNER_TEMP/dev-deps.json" >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json, sys
+          rows = [(v["Severity"], v["PkgName"], v["InstalledVersion"], v["FixedVersion"], v["VulnerabilityID"], r["Target"])
+                  for r in json.load(open(sys.argv[1])).get("Results") or [] for v in r.get("Vulnerabilities") or []]
+          print(f"### Fixable HIGH/CRITICAL, dev dependencies included: {len(rows)}")
+          if rows:
+              print("\n| severity | package | installed | fixed in | id | lockfile |\n|---|---|---|---|---|---|")
+              for row in sorted(set(rows)):
+                  print("| " + " | ".join(row) + " |")
+          EOF
+
+      - name: sast · Semgrep community rules (new findings)
+        if: ${{ !cancelled() && inputs.sast }}
+        env:
+          SEMGREP_VERSION: "1.180.0"
+          CONFIGS: ${{ inputs.semgrep-configs }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # One venv per runner. The marker is written last, so a cancelled install is rebuilt.
+          venv="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/aeterna-venv/semgrep-scan"
+          if [ "$(cat "$venv/.ok" 2>/dev/null || true)" != "$SEMGREP_VERSION" ]; then
+            rm -rf "$venv"
+            python3 -m venv "$venv"
+            "$venv/bin/pip" install --quiet --disable-pip-version-check "semgrep==$SEMGREP_VERSION"
+            echo "$SEMGREP_VERSION" > "$venv/.ok"
+          fi
+          args=(scan --oss-only --metrics=off --jobs 2 --error)
+          read -ra configs <<< "$CONFIGS"
+          for c in "${configs[@]}"; do args+=(--config "$c"); done
+          if [ "$EVENT_NAME" = pull_request ]; then
+            args+=(--baseline-commit "$(git merge-base "$PR_BASE" HEAD)")
+          fi
+          rc=0
+          PATH="$venv/bin:$PATH" semgrep "${args[@]}" . || rc=$?
+          if [ "$rc" -eq 1 ] && [ "$EVENT_NAME" != pull_request ]; then
+            echo "::warning::Semgrep has findings on this branch. They are reported here and only block when a PR adds them"
+            exit 0
+          fi
+          exit "$rc"
+
+      - name: workflow lint · actionlint, shellcheck, zizmor
+        if: ${{ !cancelled() && inputs.workflow-lint }}
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/workflow-lint"
+          mkdir -p "$bin"
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64)
+              al=linux_amd64;  al_sha=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+              sc=linux.x86_64; sc_sha=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e
+              zz=x86_64-unknown-linux-gnu; zz_sha=3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43 ;;
+            Darwin-arm64)
+              al=darwin_arm64;   al_sha=aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f
+              sc=darwin.aarch64; sc_sha=c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307
+              zz=aarch64-apple-darwin; zz_sha=68516d45723aac36e9c87c47d56e8418009fcb919c6ceb44514d85b9d0c1c011 ;;
+            *) echo "::error::workflow lint: no pinned build for $(uname -s)-$(uname -m)"; exit 1 ;;
+          esac
+          if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+          fetch() { # url path, sha256, member, strip-components
+            curl -fsSL --retry 3 -o "$bin/tool.tar.gz" "https://github.com/$1"
+            echo "$2  $bin/tool.tar.gz" | "${sum[@]}" -c -
+            tar -xzf "$bin/tool.tar.gz" -C "$bin" --strip-components="$4" "$3"
+          }
+          fetch "rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_$al.tar.gz" "$al_sha" actionlint 0
+          fetch "koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.$sc.tar.gz" "$sc_sha" shellcheck-v0.12.0/shellcheck 1
+          fetch "zizmorcore/zizmor/releases/download/v1.33.1/zizmor-$zz.tar.gz" "$zz_sha" zizmor 0
+          # actionlint skips every run: script without a word when shellcheck does not work, so run it first.
+          version="$("$bin/shellcheck" --version)"
+          grep -qxF "version: 0.12.0" <<< "$version"
+          args=(-shellcheck "$bin/shellcheck")
+          if [ ! -f .github/actionlint.yaml ] && [ ! -f .github/actionlint.yml ]; then
+            printf 'self-hosted-runner:\n  labels: [wsl-pik]\n' > "$bin/actionlint.yaml"
+            args+=(-config-file "$bin/actionlint.yaml")
+          fi
+          rc=0
+          "$bin/actionlint" "${args[@]}" || rc=1
+          # Offline: the result depends on the commit alone. --strict-collection: a file zizmor cannot read fails.
+          "$bin/zizmor" --offline --strict-collection --min-severity medium . || rc=1
+          exit "$rc"
+
+      - name: image · build (not pushed)
+        id: image
+        if: ${{ !cancelled() && inputs.image-dockerfile != '' }}
+        env:
+          DOCKERFILE: ${{ inputs.image-dockerfile }}
+          CONTEXT: ${{ inputs.image-context }}
+          TAG: security-scan:${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --build-arg "APT_REFRESH=$(date -u +%F)" -f "$DOCKERFILE" -t "$TAG" "$CONTEXT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: image · fixable HIGH/CRITICAL (AGENTS §11.6)
+        if: ${{ !cancelled() && steps.image.outputs.tag != '' }}
+        uses: aeterna/.github/actions/vuln-scan@759900aa1937e2fa104d9584d3cc167faab0f4f8
+        with:
+          scan-type: image
+          target: ${{ steps.image.outputs.tag }}
+          trivyignores: ${{ inputs.trivyignores }}
+
+      - name: image · remove
+        if: ${{ always() && steps.image.outputs.tag != '' }}
+        env:
+          TAG: ${{ steps.image.outputs.tag }}
+        run: docker image rm -f "$TAG"
